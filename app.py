@@ -69,6 +69,7 @@ def trending():
             search_yt("new songs 2026 official music video", 40, 120, 420)[:25]
         )
     except Exception as e:
+        print("TRENDING ERROR:", repr(e), flush=True)
         return jsonify({"error": str(e)}), 500
 
 
@@ -80,6 +81,7 @@ def search():
     try:
         return jsonify(search_yt(q))
     except Exception as e:
+        print("SEARCH ERROR:", repr(e), flush=True)
         return jsonify({"error": str(e)}), 500
 
 
@@ -91,13 +93,19 @@ def stream():
         return "bad request", 400
     try:
         url, headers = resolve(vid, mode)
+        h = dict(headers)
+        if request.headers.get("Range"):
+            h["Range"] = request.headers["Range"]
+        r = requests.get(url, headers=h, stream=True, timeout=20)
     except Exception as e:
-        return str(e), 500
+        CACHE.pop((vid, mode), None)
+        print("STREAM ERROR:", repr(e), flush=True)
+        return f"stream error: {e}", 502
 
-    h = dict(headers)
-    if request.headers.get("Range"):
-        h["Range"] = request.headers["Range"]
-    r = requests.get(url, headers=h, stream=True, timeout=20)
+    if r.status_code >= 400:
+        CACHE.pop((vid, mode), None)
+        print("UPSTREAM STATUS:", r.status_code, flush=True)
+        return f"upstream {r.status_code}", 502
 
     keep = ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"]
     out = {k: r.headers[k] for k in keep if k in r.headers}
