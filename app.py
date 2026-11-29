@@ -9,10 +9,20 @@ CORS(app)
 
 CACHE = {}  # (id, mode) -> (url, headers, expiry)
 
+# Shudhu direct https stream (HLS/DASH na), jate proxy kora jay
 FORMATS = {
-    "audio": "bestaudio[ext=m4a]/bestaudio",
-    "video": "best[height<=720][ext=mp4]/best[ext=mp4]/best",
+    "audio": "bestaudio[protocol=https][ext=m4a]/bestaudio[protocol=https]",
+    "video": "best[protocol=https][height<=720][ext=mp4]/best[protocol=https][height<=720]",
 }
+
+CLIENT_SETS = [
+    ["web_safari"],
+    ["tv"],
+    ["mweb"],
+    ["android_vr"],
+    ["web"],
+    ["ios"],
+]
 
 
 def search_yt(query, n=20, min_d=0, max_d=None):
@@ -41,15 +51,30 @@ def resolve(video_id, mode):
     hit = CACHE.get(key)
     if hit and hit[2] > time.time():
         return hit[0], hit[1]
-    opts = {"quiet": True, "noplaylist": True, "format": FORMATS[mode]}
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(
-            f"https://www.youtube.com/watch?v={video_id}", download=False
-        )
-    url = info["url"]
-    headers = info.get("http_headers", {})
-    CACHE[key] = (url, headers, time.time() + 1800)
-    return url, headers
+
+    page = f"https://www.youtube.com/watch?v={video_id}"
+    last = None
+    for clients in CLIENT_SETS:
+        opts = {
+            "quiet": True,
+            "noplaylist": True,
+            "format": FORMATS[mode],
+            "extractor_args": {"youtube": {"player_client": clients}},
+        }
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(page, download=False)
+            url = info.get("url")
+            if not url:
+                raise Exception("no direct url")
+            headers = info.get("http_headers", {})
+            CACHE[key] = (url, headers, time.time() + 1800)
+            print("CLIENT OK:", clients, flush=True)
+            return url, headers
+        except Exception as e:
+            last = e
+            print("CLIENT FAIL:", clients, str(e)[:300], flush=True)
+    raise last
 
 
 @app.route("/")
