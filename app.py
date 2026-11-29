@@ -1,0 +1,99 @@
+import time
+import requests
+import yt_dlp
+from flask import Flask, request, jsonify, Response, send_from_directory
+from flask_cors import CORS
+
+app = Flask(__name__, static_folder="static", static_url_path="/static")
+CORS(app)
+
+CACHE = {}  # (id, mode) -> (url, headers, expiry)
+
+FORMATS = {
+    "audio": "bestaudio[ext=m4a]/bestaudio",
+    "video": "best[height<=720][ext=mp4]/best[ext=mp4]/best",
+}
+
+
+def search_yt(query, n=20):
+    opts = {"quiet": True, "extract_flat": True, "skip_download": True}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(f"ytsearch{n}:{query}", download=False)
+    out = []
+    for e in info.get("entries", []):
+        if not e or not e.get("id"):
+            continue
+        out.append({
+            "id": e["id"],
+            "title": e.get("title", ""),
+            "artist": e.get("uploader") or e.get("channel") or "",
+            "duration": e.get("duration"),
+            "thumb": f"https://i.ytimg.com/vi/{e['id']}/hqdefault.jpg",
+        })
+    return out
+
+
+def resolve(video_id, mode):
+    key = (video_id, mode)
+    hit = CACHE.get(key)
+    if hit and hit[2] > time.time():
+        return hit[0], hit[1]
+    opts = {"quiet": True, "noplaylist": True, "format": FORMATS[mode]}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(
+            f"https://www.youtube.com/watch?v={video_id}", download=False
+        )
+    url = info["url"]
+    headers = info.get("http_headers", {})
+    CACHE[key] = (url, headers, time.time() + 1800)
+    return url, headers
+
+
+@app.route("/")
+def home():
+    return send_from_directory("static", "index.html")
+
+
+@app.route("/health")
+def health():
+    return "ok"
+
+
+@app.route("/api/trending")
+def trending():
+    try:
+        return jsonify(search_yt("trending songs 2026 official audio"))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/search")
+def search():
+    q = request.args.get("q", "").strip()
+    if not q:
+        return jsonify([])
+    try:
+        return jsonify(search_yt(q))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/stream")
+def stream():
+    vid = request.args.get("id", "")
+    mode = request.args.get("mode", "audio")
+    if not vid or mode not in FORMATS:
+        return "bad request", 400
+    try:
+        url, headers = resolve(vid, mode)
+    except Exception as e:
+        return str(e), 500
+
+    h = dict(headers)
+    if request.headers.get("Range"):
+        h["Range"] = request.headers["Range"]
+    r = requests.get(url, headers=h, stream=True, timeout=20)
+
+    keep = ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"]
+    out = {k: r.headers[k] for k in keep if k in r.headers}
+    return Response(r.iter_content(64 * 1024), status=r.status_code, headers=out)
