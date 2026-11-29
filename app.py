@@ -15,7 +15,7 @@ FORMATS = {
 }
 
 
-def search_yt(query, n=20):
+def search_yt(query, n=20, min_d=0, max_d=None):
     opts = {"quiet": True, "extract_flat": True, "skip_download": True}
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(f"ytsearch{n}:{query}", download=False)
@@ -23,11 +23,14 @@ def search_yt(query, n=20):
     for e in info.get("entries", []):
         if not e or not e.get("id"):
             continue
+        d = e.get("duration")
+        if d is not None and (d < min_d or (max_d and d > max_d)):
+            continue
         out.append({
             "id": e["id"],
             "title": e.get("title", ""),
             "artist": e.get("uploader") or e.get("channel") or "",
-            "duration": e.get("duration"),
+            "duration": d,
             "thumb": f"https://i.ytimg.com/vi/{e['id']}/hqdefault.jpg",
         })
     return out
@@ -62,7 +65,9 @@ def health():
 @app.route("/api/trending")
 def trending():
     try:
-        return jsonify(search_yt("trending songs 2026 official audio"))
+        return jsonify(
+            search_yt("new songs 2026 official music video", 40, 120, 420)[:25]
+        )
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
